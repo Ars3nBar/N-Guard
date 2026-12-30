@@ -49,7 +49,7 @@ namespace NGuard
         {
             var sb = new StringBuilder();
             sb.AppendLine("╔══════════════════════════════════════════════════════════════╗");
-            sb.AppendLine("║  N-GUARD v2.0  //  ГЛУБОКАЯ ПРОВЕРКА ПК И MINECRAFT НА ЧИТЫ  ║");
+            sb.AppendLine("║  N-GUARD v2.1  //  ГЛУБОКАЯ ПРОВЕРКА ПК И MINECRAFT НА ЧИТЫ  ║");
             sb.AppendLine("║  Разработано: N-Core production   |   Powered by Mir-Time    ║");
             sb.AppendLine("╚══════════════════════════════════════════════════════════════╝");
             sb.AppendLine($"ID проверки    : {CheckId}");
@@ -91,38 +91,52 @@ namespace NGuard
 
     public class CheatScanner
     {
-        // Расширенная база 110+ чит-клиентов, лоадеров, DLL и инжекторов
+        // Уникальные названия чит-клиентов и лоадеров (без общих английских слов вроде drip/lambda/entropy)
         private static readonly string[] HardCheatKeywords =
         {
-            "wurst", "meteor-client", "meteorclient", "aristois", "impact", "liquidbounce",
-            "inertia", "bleachhack", "rusherhack", "futureclient", "kami-blue", "kamiblue",
-            "lambda", "mathax", "coffee-client", "thunderhack", "celestial", "celka",
+            "wurst", "meteor-client", "meteorclient", "aristois", "liquidbounce",
+            "bleachhack", "rusherhack", "futureclient", "kami-blue", "kamiblue",
+            "mathax", "coffee-client", "thunderhack", "celestial", "celka",
             "nursultan", "expensive", "wexside", "akrien", "deadcode", "richclient",
-            "catlavan", "doomsday", "sigma", "flux", "exhibition", "novoline", "moonclient",
-            "vape", "vapelite", "vapev4", "entropy", "whiteout", "drip", "dreamclient",
-            "icetea", "slapp", "koid", "cortex", "haruka", "neverhook", "rockstar",
-            "wildclient", "minced", "expensive-reload", "nova-client", "zenithclient",
+            "catlavan", "doomsday", "novoline", "moonclient",
+            "vapelite", "vapev4", "whiteout", "dreamclient",
+            "neverhook", "rockstarclient", "wildclient", "minced", "zenithclient",
             "autoclicker", "opautoclicker", "gsautoclicker", "speedautoclicker",
-            "killaura", "triggerbot", "aimbot", "scaffold", "flyhack", "speedhack", "bhop",
+            "killaura", "triggerbot", "aimbot", "flyhack", "speedhack",
             "cheststealer", "invwalk", "autototem", "autoarmor", "crystalpvp", "anchor_macro",
             "xenos", "extremeinjector", "cheatengine", "cheat-engine"
         };
 
-        // Подозрительные моды, паки, дебаггеры и макросы
-        private static readonly string[] SuspiciousKeywords =
+        // Строгие сигнатуры пакетов и Mod ID внутри .jar (исключает ложные срабатывания на Sodium/Iris/Minecraft)
+        private static readonly string[] StrictJarSignatures =
         {
-            "xray", "x-ray", "baritone", "freecam", "hitbox", "hitboxes", "elytraswap",
-            "elytra-swap", "chestesp", "playeresp", "tracers", "wallhack", "seedcracker",
-            "viaforge", "viabackwards", "litematica", "tweakeroo", "minimap", "xaero",
-            "journeymap", "findplayer", "radar", "antiknockback", "velocity", "reach",
-            "processhacker", "systeminformer", "httpdebugger", "fiddler", "wireshark",
-            "autototem", "autocrystal", "macro", "clicker"
+            "net/wurstclient/", "meteordevelopment/meteorclient/", "me/zeroeightsix/kami/",
+            "net/ccbluex/liquidbounce/", "dev/aristois/", "com/rusherhack/",
+            "bleachhack/", "thunder/hack/", "baritone/api/", "cabaletta/baritone/",
+            "\"id\": \"wurst\"", "\"id\": \"meteor-client\"", "\"id\": \"aristois\"",
+            "\"id\": \"baritone\"", "\"id\": \"bleachhack\"", "\"id\": \"thunderhack\"",
+            "\"id\": \"seedcracker\"", "\"id\": \"freecam\"", "\"id\": \"hitboxes\"",
+            "modid=\"wurst\"", "modid=\"meteorclient\"", "modid=\"baritone\""
         };
 
-        // Расширения файлов, которые проверяются по всему ПК
+        // Подозрительные моды и утилиты
+        private static readonly string[] SuspiciousKeywords =
+        {
+            "xray", "x-ray", "baritone", "freecam", "hitboxes", "elytraswap",
+            "elytra-swap", "chestesp", "playeresp", "wallhack", "seedcracker",
+            "processhacker", "systeminformer", "httpdebugger"
+        };
+
+        // Системные и технические подпапки Minecraft, которые не нужно сканировать (убирает 100% мусора)
+        private static readonly HashSet<string> IgnoredFolderNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "libraries", "assets", "runtime", "runtimes", "starter", ".fabric",
+            "cache", "caches", "natives", "shaderpacks", "screenshots", "saves"
+        };
+
         private static readonly HashSet<string> TargetExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
-            ".jar", ".exe", ".dll", ".zip", ".rar", ".7z", ".ahk", ".amc", ".mcf", ".bat", ".cmd", ".pf"
+            ".jar", ".exe", ".dll", ".zip", ".rar", ".7z", ".ahk", ".amc", ".mcf", ".pf"
         };
 
         public static List<(string Label, string Path)> DetectMinecraftFolders()
@@ -162,28 +176,28 @@ namespace NGuard
 
                 var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                // ЭТАП 1: Проверка активных процессов Windows (0% -> 15%)
-                progress?.Report((5, "Этап 1/3: Проверка запущенных процессов Windows..."));
+                // ЭТАП 1: Проверка запущенных процессов Windows
+                progress?.Report((5, "Этап 1/3: Проверка активных процессов Windows..."));
                 ScanRunningProcesses(report, seenKeys);
-                await Task.Delay(180);
+                await Task.Delay(150);
 
-                // ЭТАП 2: Глубокий скан выбранной папки Minecraft (15% -> 55%)
-                progress?.Report((15, "Этап 2/3: Глубокий анализ папки Minecraft и JAR-модов..."));
+                // ЭТАП 2: Проверка выбранной папки Minecraft (только mods, versions, resourcepacks, logs)
+                progress?.Report((15, "Этап 2/3: Анализ модов, сборок и логов Minecraft..."));
                 if (Directory.Exists(rootFolder))
                 {
-                    var mcFiles = SafeEnumerateFiles(rootFolder);
+                    var mcFiles = SafeEnumerateFiles(rootFolder, maxDepth: 6);
                     report.ScannedFilesCount += mcFiles.Count;
 
                     for (int i = 0; i < mcFiles.Count; i++)
                     {
                         string file = mcFiles[i];
-                        if (i % 20 == 0)
+                        if (i % 15 == 0)
                         {
                             int pct = 15 + (int)((i / (double)Math.Max(1, mcFiles.Count)) * 40);
                             progress?.Report((pct, $"Minecraft: {Path.GetFileName(file)}"));
                         }
 
-                        InspectSingleFile(file, rootFolder, report, seenKeys, deepJarCheck: true);
+                        InspectSingleFile(file, report, seenKeys, isMinecraftFolder: true);
                     }
                 }
                 else
@@ -192,8 +206,8 @@ namespace NGuard
                         "Указанная папка Minecraft не существует", rootFolder);
                 }
 
-                // ЭТАП 3: Проверка всего ПК (Prefetch, Загрузки, Рабочий стол, AppData, Temp, все диски) (55% -> 100%)
-                progress?.Report((58, "Этап 3/3: Сканирование системы, Prefetch, Загрузок и дисков..."));
+                // ЭТАП 3: Проверка ПК (Prefetch, Загрузки, Рабочий стол, AppData, Temp, диски)
+                progress?.Report((58, "Этап 3/3: Сканирование Prefetch, Загрузок и локальных дисков..."));
                 var systemRoots = BuildSystemScanRoots();
                 int rootIdx = 0;
 
@@ -203,7 +217,7 @@ namespace NGuard
                     int basePct = 58 + (int)((rootIdx / (double)Math.Max(1, systemRoots.Count)) * 38);
                     progress?.Report((basePct, $"Проверка ПК: {dir}"));
 
-                    var files = SafeEnumerateFiles(dir, maxDepth: 4);
+                    var files = SafeEnumerateFiles(dir, maxDepth: 3);
                     report.ScannedFilesCount += files.Count;
 
                     foreach (string file in files)
@@ -212,13 +226,13 @@ namespace NGuard
                         if (!TargetExtensions.Contains(ext))
                             continue;
 
-                        InspectSingleFile(file, dir, report, seenKeys, deepJarCheck: ext.Equals(".jar", StringComparison.OrdinalIgnoreCase));
+                        InspectSingleFile(file, report, seenKeys, isMinecraftFolder: false);
                     }
-                    await Task.Delay(25);
+                    await Task.Delay(20);
                 }
 
-                progress?.Report((100, "Проверка всего ПК завершена!"));
-                await Task.Delay(250);
+                progress?.Report((100, "Проверка завершена!"));
+                await Task.Delay(200);
                 sw.Stop();
                 report.DurationSeconds = sw.Elapsed.TotalSeconds;
                 return report;
@@ -258,6 +272,7 @@ namespace NGuard
             {
             }
         }
+
         private List<string> BuildSystemScanRoots()
         {
             var roots = new List<string>();
@@ -294,7 +309,7 @@ namespace NGuard
             return roots.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        private static List<string> SafeEnumerateFiles(string root, int maxDepth = 16)
+        private static List<string> SafeEnumerateFiles(string root, int maxDepth = 6)
         {
             var result = new List<string>();
             var stack = new Stack<(string dir, int depth)>();
@@ -311,6 +326,9 @@ namespace NGuard
                         foreach (var sub in Directory.GetDirectories(current))
                         {
                             string name = Path.GetFileName(sub);
+                            if (IgnoredFolderNames.Contains(name))
+                                continue;
+
                             if (depth == 0 && (name.Equals("Windows", StringComparison.OrdinalIgnoreCase)
                                 || name.Equals("Program Files", StringComparison.OrdinalIgnoreCase)
                                 || name.Equals("Program Files (x86)", StringComparison.OrdinalIgnoreCase)
@@ -329,12 +347,12 @@ namespace NGuard
             }
             return result;
         }
-
-        private void InspectSingleFile(string file, string baseRoot, ScanReport report, HashSet<string> seenKeys, bool deepJarCheck)
+        private void InspectSingleFile(string file, ScanReport report, HashSet<string> seenKeys, bool isMinecraftFolder)
         {
             string fileName = Path.GetFileName(file).ToLowerInvariant();
             string ext = Path.GetExtension(fileName);
 
+            // 1. Проверка Prefetch-следов удалённых читов
             if (ext == ".pf")
             {
                 foreach (var kw in HardCheatKeywords)
@@ -342,19 +360,21 @@ namespace NGuard
                     if (fileName.Contains(kw))
                     {
                         AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "След запуска (Prefetch)",
-                            $"Обнаружен след запуска чита ({kw})", file);
+                            $"След запуска чита ({kw})", file);
                         return;
                     }
                 }
                 return;
             }
 
+            // 2. Проверка игровых макросов (.ahk, .amc, .mcf)
             if (ext == ".ahk" || ext == ".amc" || ext == ".mcf")
             {
                 AddFindingUnique(report, seenKeys, FindingSeverity.Suspicious, "Файл макроса",
                     $"Обнаружен скрипт/макрос ({fileName})", file);
             }
 
+            // 3. Проверка имени файла
             foreach (var kw in HardCheatKeywords)
             {
                 if (fileName.Contains(kw))
@@ -375,19 +395,23 @@ namespace NGuard
                 }
             }
 
-            if (deepJarCheck && ext == ".jar")
+            // 4. Глубокая проверка JAR только в папке mods или на ПК (строгие сигнатуры пакетов/ID модов)
+            if (ext == ".jar" && (!isMinecraftFolder || file.Contains("mods", StringComparison.OrdinalIgnoreCase)))
             {
                 InspectJarArchive(file, report, seenKeys);
             }
+            // 5. Проверка ресурспаков на X-Ray
             else if (ext == ".zip" && file.Contains("resourcepacks", StringComparison.OrdinalIgnoreCase))
             {
                 InspectResourcePack(file, report, seenKeys);
             }
+            // 6. Проверка свежего лога запуска
             else if (fileName == "latest.log")
             {
                 InspectLatestLog(file, report, seenKeys);
             }
         }
+
         private void InspectJarArchive(string jarPath, ScanReport report, HashSet<string> seenKeys)
         {
             try
@@ -399,29 +423,29 @@ namespace NGuard
                 {
                     string entryPath = entry.FullName.ToLowerInvariant();
 
+                    foreach (var sig in StrictJarSignatures)
+                    {
+                        if (entryPath.StartsWith(sig))
+                        {
+                            AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "Скрытый JAR-чит",
+                                $"Обнаружен пакет чита ({sig})", $"{jarPath} -> {entry.FullName}");
+                            return;
+                        }
+                    }
+
                     if (entryPath.EndsWith("fabric.mod.json") || entryPath.EndsWith("mods.toml") || entryPath.EndsWith("mcmod.info"))
                     {
                         using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
                         string content = reader.ReadToEnd().ToLowerInvariant();
 
-                        foreach (var kw in HardCheatKeywords)
+                        foreach (var sig in StrictJarSignatures)
                         {
-                            if (content.Contains(kw))
+                            if (content.Contains(sig))
                             {
                                 AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "Скрытый JAR-чит",
-                                    $"Сигнатура чита внутри JAR ({kw})", $"{jarPath} -> {entry.FullName}");
+                                    $"Обнаружен запрещённый Mod ID ({sig})", jarPath);
                                 return;
                             }
-                        }
-                    }
-
-                    foreach (var kw in HardCheatKeywords)
-                    {
-                        if (entryPath.Contains("/" + kw) || entryPath.StartsWith(kw))
-                        {
-                            AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "Классы чита в JAR",
-                                $"Пакет классов чита ({kw})", $"{jarPath} -> {entry.FullName}");
-                            return;
                         }
                     }
                 }
@@ -462,7 +486,9 @@ namespace NGuard
                 using var reader = new StreamReader(fs, Encoding.UTF8);
                 string text = reader.ReadToEnd().ToLowerInvariant();
 
-                foreach (var kw in HardCheatKeywords)
+                // В latest.log ищем только явные маркеры чит-клиентов, исключая небесные шейдеры Iris
+                string[] logCheats = { "wurst", "meteor-client", "aristois", "liquidbounce", "nursultan", "expensive", "wexside", "doomsday", "baritone" };
+                foreach (var kw in logCheats)
                 {
                     if (text.Contains(kw))
                     {
