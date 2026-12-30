@@ -19,28 +19,32 @@ namespace NGuard
         private const int WM_NCLBUTTONDOWN = 0xA1;
         private const int HT_CAPTION = 0x2;
 
-        // Таймер 60 FPS для всех анимаций (запуск, частицы, радар, прогресс, кнопки)
+        // Вкладки: 0 = Проверка ПК, 1 = Политика и Правило 6.0
+        private int activeTab = 0;
+
         private readonly System.Windows.Forms.Timer animTimer;
-        private float bootProgress = 0f;       // 0..1 анимация стартовой заставки
-        private float radarAngle = 0f;         // угол вращения радара при сканировании
-        private float pulsePhase = 0f;         // пульсация неона
-        private float targetScanPercent = 0f;  // целевой процент сканирования
-        private float smoothScanPercent = 0f;  // плавный прогресс-бар
+        private float bootProgress = 0f;
+        private float radarAngle = 0f;
+        private float pulsePhase = 0f;
+        private float targetScanPercent = 0f;
+        private float smoothScanPercent = 0f;
         private float hoverBrowse = 0f;
         private float hoverScan = 0f;
         private float hoverCopy = 0f;
         private float hoverClose = 0f;
         private float hoverMin = 0f;
+        private float hoverTabCheck = 0f;
+        private float hoverTabPolicy = 0f;
 
         private bool isScanning = false;
         private string currentStatus = "Ожидание выбора папки Minecraft и запуска проверки...";
         private ScanReport? lastReport;
 
-        // Частицы на фоне
         private readonly List<(float x, float y, float vx, float vy, float size, int alpha)> particles = new();
 
-        // Интерактивные зоны (прямоугольники для кликов и наведения)
         private Rectangle rectHeader;
+        private Rectangle rectTabCheck;
+        private Rectangle rectTabPolicy;
         private Rectangle rectClose;
         private Rectangle rectMinimize;
         private Rectangle rectBrowse;
@@ -51,10 +55,8 @@ namespace NGuard
         private int hoveredChipIndex = -1;
         private int scrollOffset = 0;
 
-        // Поле ввода пути с подсказкой
         private readonly TextBox txtFolder;
 
-        // Фирменная палитра Mir-Time / N-Core production
         private static readonly Color BgDeep = Color.FromArgb(10, 14, 20);
         private static readonly Color CardBg = Color.FromArgb(18, 25, 35);
         private static readonly Color CardBorder = Color.FromArgb(34, 52, 70);
@@ -65,7 +67,7 @@ namespace NGuard
 
         public MainForm()
         {
-            Text = "N-Guard v2.0 | N-Core production — Powered by Mir-Time";
+            Text = "N-Guard v2.1 | N-Core production — Powered by Mir-Time";
             Size = new Size(880, 650);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.None;
@@ -76,7 +78,6 @@ namespace NGuard
 
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
 
-            // Инициализация фоновых частиц
             var rnd = new Random();
             for (int i = 0; i < 38; i++)
             {
@@ -90,7 +91,6 @@ namespace NGuard
                 ));
             }
 
-            // Поле ввода папки с подсказкой (.minecraft и т.д.)
             txtFolder = new TextBox
             {
                 Location = new Point(40, 136),
@@ -145,8 +145,11 @@ namespace NGuard
         private void UpdateLayoutRects()
         {
             rectHeader = new Rectangle(0, 0, Width, 64);
-            rectClose = new Rectangle(Width - 46, 16, 32, 32);
+            rectTabCheck = new Rectangle(430, 16, 136, 32);
+            rectTabPolicy = new Rectangle(574, 16, 198, 32);
             rectMinimize = new Rectangle(Width - 84, 16, 32, 32);
+            rectClose = new Rectangle(Width - 46, 16, 32, 32);
+
             rectBrowse = new Rectangle(Width - 166, 128, 134, 38);
             rectScan = new Rectangle(32, 218, 250, 44);
             rectCopy = new Rectangle(Width - 312, 218, 280, 44);
@@ -155,38 +158,30 @@ namespace NGuard
 
         private void AnimTimer_Tick(object? sender, EventArgs e)
         {
-            // Плавный вход заставки (первые ~1.4 сек)
             if (bootProgress < 1f)
             {
                 bootProgress = Math.Min(1f, bootProgress + 0.016f);
-                if (bootProgress >= 0.72f && !txtFolder.Visible)
+                if (bootProgress >= 0.72f)
                 {
-                    txtFolder.Visible = true;
+                    txtFolder.Visible = (activeTab == 0);
                 }
             }
 
             pulsePhase += 0.055f;
-            if (isScanning)
-            {
-                radarAngle = (radarAngle + 6.5f) % 360f;
-            }
-            else
-            {
-                radarAngle = (radarAngle + 0.8f) % 360f;
-            }
-
+            radarAngle = (radarAngle + (isScanning ? 6.5f : 0.8f)) % 360f;
             smoothScanPercent += (targetScanPercent - smoothScanPercent) * 0.14f;
 
-            // Плавная анимация кнопок при наведении
             Point cursor = PointToClient(Cursor.Position);
             hoverClose += ((rectClose.Contains(cursor) ? 1f : 0f) - hoverClose) * 0.2f;
             hoverMin += ((rectMinimize.Contains(cursor) ? 1f : 0f) - hoverMin) * 0.2f;
-            hoverBrowse += ((rectBrowse.Contains(cursor) && !isScanning ? 1f : 0f) - hoverBrowse) * 0.2f;
-            hoverScan += ((rectScan.Contains(cursor) && !isScanning ? 1f : 0f) - hoverScan) * 0.2f;
-            hoverCopy += ((rectCopy.Contains(cursor) && lastReport != null && !isScanning ? 1f : 0f) - hoverCopy) * 0.2f;
+            hoverTabCheck += ((rectTabCheck.Contains(cursor) ? 1f : 0f) - hoverTabCheck) * 0.2f;
+            hoverTabPolicy += ((rectTabPolicy.Contains(cursor) ? 1f : 0f) - hoverTabPolicy) * 0.2f;
+            hoverBrowse += ((rectBrowse.Contains(cursor) && !isScanning && activeTab == 0 ? 1f : 0f) - hoverBrowse) * 0.2f;
+            hoverScan += ((rectScan.Contains(cursor) && !isScanning && activeTab == 0 ? 1f : 0f) - hoverScan) * 0.2f;
+            hoverCopy += ((rectCopy.Contains(cursor) && lastReport != null && !isScanning && activeTab == 0 ? 1f : 0f) - hoverCopy) * 0.2f;
 
             hoveredChipIndex = -1;
-            if (!isScanning && bootProgress >= 0.75f)
+            if (!isScanning && bootProgress >= 0.75f && activeTab == 0)
             {
                 for (int i = 0; i < quickChips.Count; i++)
                 {
@@ -198,7 +193,6 @@ namespace NGuard
                 }
             }
 
-            // Движение фоновых частиц
             for (int i = 0; i < particles.Count; i++)
             {
                 var p = particles[i];
@@ -218,14 +212,12 @@ namespace NGuard
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-            // 1. Глубокий тёмный градиентный фон
             using (var bgBrush = new LinearGradientBrush(ClientRectangle,
                 Color.FromArgb(9, 13, 19), Color.FromArgb(15, 23, 34), 45f))
             {
                 g.FillRectangle(bgBrush, ClientRectangle);
             }
 
-            // 2. Тонкая кибер-сетка и плавающие частицы
             using (var gridPen = new Pen(Color.FromArgb(14, 0, 229, 232), 1f))
             {
                 for (int x = 0; x < Width; x += 44) g.DrawLine(gridPen, x, 0, x, Height);
@@ -238,21 +230,35 @@ namespace NGuard
                 g.FillEllipse(pBrush, p.x, p.y, p.size, p.size);
             }
 
-            // 3. Внешняя неоновая рамка окна
             using (var borderPen = new Pen(Color.FromArgb(90, NeonCyan), 1.5f))
             {
                 g.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
             }
 
-            // 4. АНИМАЦИЯ ЗАПУСКА (Splash-экран при открытии)
             if (bootProgress < 0.72f)
             {
                 DrawBootSplash(g);
                 return;
             }
 
-            // Плавное появление основного интерфейса
-            DrawMainInterface(g);
+            DrawHeader(g);
+
+            if (activeTab == 0)
+            {
+                DrawScannerTab(g);
+            }
+            else
+            {
+                DrawPolicyTab(g);
+            }
+
+            using (var fFont = new Font("Segoe UI", 8.2f, FontStyle.Regular))
+            using (var fBrush = new SolidBrush(TextMuted))
+            {
+                string footer = "Предназначено только для проекта Mir-Time  |  © N-Core production. Использование на других проектах без участия N-Core запрещено.";
+                var fSize = g.MeasureString(footer, fFont);
+                g.DrawString(footer, fFont, fBrush, (Width - fSize.Width) / 2f, Height - 30);
+            }
         }
 
         private void DrawBootSplash(Graphics g)
@@ -262,7 +268,6 @@ namespace NGuard
             int cx = Width / 2;
             int cy = Height / 2 - 20;
 
-            // Расходящиеся кольца радара
             for (int r = 0; r < 3; r++)
             {
                 float radius = (40 + r * 45) * ease;
@@ -271,7 +276,6 @@ namespace NGuard
                 g.DrawEllipse(ringPen, cx - radius, cy - radius, radius * 2, radius * 2);
             }
 
-            // Логотип N-GUARD
             using var titleFont = new Font("Segoe UI", 32f, FontStyle.Bold);
             using var subFont = new Font("Segoe UI", 11f, FontStyle.Regular);
             using var copyFont = new Font("Segoe UI", 9f, FontStyle.Italic);
@@ -282,25 +286,18 @@ namespace NGuard
             int textAlpha = (int)(ease * 255);
 
             using (var logoBrush = new SolidBrush(Color.FromArgb(textAlpha, NeonCyan)))
-            {
                 g.DrawString(logo, titleFont, logoBrush, cx - logoSize.Width / 2f, cy - 32 + slideY);
-            }
 
             string brand = "N-Core production   //   Powered by Mir-Time";
             var brandSize = g.MeasureString(brand, subFont);
             using (var brandBrush = new SolidBrush(Color.FromArgb(textAlpha, TextMain)))
-            {
                 g.DrawString(brand, subFont, brandBrush, cx - brandSize.Width / 2f, cy + 28 + slideY);
-            }
 
             string exclusive = "Предназначено исключительно для проекта Mir-Time • © N-Core production";
             var exSize = g.MeasureString(exclusive, copyFont);
             using (var exBrush = new SolidBrush(Color.FromArgb(textAlpha, TextMuted)))
-            {
                 g.DrawString(exclusive, copyFont, exBrush, cx - exSize.Width / 2f, cy + 56 + slideY);
-            }
 
-            // Полоса загрузки запуска
             int barW = 320;
             int barX = cx - barW / 2;
             int barY = cy + 96;
@@ -309,15 +306,14 @@ namespace NGuard
             using (var fillBrush = new SolidBrush(NeonCyan))
                 g.FillRectangle(fillBrush, barX, barY, barW * ease, 6);
         }
-        private void DrawMainInterface(Graphics g)
+
+        private void DrawHeader(Graphics g)
         {
-            // Шапка окна
             using (var headBrush = new SolidBrush(Color.FromArgb(220, 16, 22, 31)))
                 g.FillRectangle(headBrush, rectHeader);
             using (var linePen = new Pen(Color.FromArgb(70, NeonCyan), 1f))
                 g.DrawLine(linePen, 0, rectHeader.Bottom, Width, rectHeader.Bottom);
 
-            // Маленький крутящийся радар в шапке
             DrawMiniRadar(g, 32, 32, 14);
 
             using (var hTitle = new Font("Segoe UI", 13.5f, FontStyle.Bold))
@@ -325,15 +321,62 @@ namespace NGuard
             using (var cBrush = new SolidBrush(NeonCyan))
             using (var mBrush = new SolidBrush(TextMuted))
             {
-                g.DrawString("N-GUARD v2.0", hTitle, cBrush, 58, 12);
-                g.DrawString("N-Core production  •  Powered by Mir-Time  •  Эксклюзивно для Mir-Time", hSub, mBrush, 60, 36);
+                g.DrawString("N-GUARD v2.1", hTitle, cBrush, 58, 12);
+                g.DrawString("N-Core production  •  Powered by Mir-Time", hSub, mBrush, 60, 36);
             }
 
-            // Кнопки управления окном (свернуть / закрыть)
+            DrawTabButton(g, rectTabCheck, "Проверка ПК", activeTab == 0, hoverTabCheck);
+            DrawTabButton(g, rectTabPolicy, "Политика и Правило 6.0", activeTab == 1, hoverTabPolicy);
+
             DrawWindowButton(g, rectMinimize, "—", hoverMin, Color.FromArgb(40, 58, 78));
             DrawWindowButton(g, rectClose, "✕", hoverClose, Color.FromArgb(190, 45, 55));
+        }
 
-            // Подсказка выбора папки
+        private void DrawTabButton(Graphics g, Rectangle r, string text, bool active, float hover)
+        {
+            Color bg = active ? Color.FromArgb(22, 74, 84) : (hover > 0.1f ? Color.FromArgb(24, 34, 46) : CardBg);
+            Color border = active || hover > 0.2f ? NeonCyan : CardBorder;
+            DrawRoundedBox(g, r, 7, bg, border, active ? 1.5f : 1f);
+            using var f = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+            using var b = new SolidBrush(active || hover > 0.2f ? NeonCyan : TextMuted);
+            var sz = g.MeasureString(text, f);
+            g.DrawString(text, f, b, r.X + (r.Width - sz.Width) / 2f, r.Y + (r.Height - sz.Height) / 2f);
+        }
+
+        private void DrawPolicyTab(Graphics g)
+        {
+            var cardRect = new Rectangle(32, 84, Width - 64, 514);
+            DrawRoundedBox(g, cardRect, 10, CardBg, CardBorder, 1.2f);
+
+            using var secFont = new Font("Segoe UI", 11.5f, FontStyle.Bold);
+            using var bodyFont = new Font("Segoe UI", 9.6f, FontStyle.Regular);
+            using var cBrush = new SolidBrush(NeonCyan);
+            using var tBrush = new SolidBrush(TextMain);
+            using var mBrush = new SolidBrush(TextMuted);
+
+            int x = cardRect.X + 24;
+            int w = cardRect.Width - 48;
+            int y = cardRect.Y + 20;
+
+            g.DrawString("1. ПОЛИТИКА КОНФИДЕНЦИАЛЬНОСТИ N-GUARD", secFont, cBrush, x, y);
+            y += 28;
+            string p1 = "Утилита N-Guard работает полностью локально на компьютере игрока и не передаёт личные файлы, скриншоты, переписки, пароли или персональные данные в сеть Интернет. Программа анализирует исключительно директорию Minecraft, активные процессы и системные следы запуска исполняемых файлов (Prefetch) для формирования текстового отчёта проверки.";
+            g.DrawString(p1, bodyFont, tBrush, new RectangleF(x, y, w, 92));
+            y += 102;
+
+            g.DrawString("2. ПРАВИЛО ПРОЕКТА MIR-TIME — ПУНКТ 6.0 (ПРОВЕРКА НА ЧИТЫ)", secFont, cBrush, x, y);
+            y += 28;
+            string p2 = "6.0. По требованию модератора или администратора сервера Mir-Time игрок обязан пройти проверку на наличие запрещённого ПО, чит-клиентов и макросов с помощью утилиты N-Guard. Отказ от прохождения проверки, попытка редактирования отчёта, очистка истории запусков перед проверкой или выход с сервера во время вызова приравниваются к использованию читов и влекут блокировку аккаунта.";
+            g.DrawString(p2, bodyFont, tBrush, new RectangleF(x, y, w, 108));
+            y += 118;
+
+            g.DrawString("3. АВТОРСКОЕ ПРАВО И ЛИЦЕНЗИЯ (N-CORE PRODUCTION)", secFont, cBrush, x, y);
+            y += 28;
+            string p3 = "Программное обеспечение N-Guard разработано студией N-Core production (Powered by Mir-Time) и предназначено исключительно для использования на игровом проекте Mir-Time. Копирование, декомпиляция, модификация или применение данной утилиты на сторонних проектах без участия и официального разрешения N-Core production строго запрещены.";
+            g.DrawString(p3, bodyFont, mBrush, new RectangleF(x, y, w, 96));
+        }
+        private void DrawScannerTab(Graphics g)
+        {
             using (var hintFont = new Font("Segoe UI", 9.5f, FontStyle.Bold))
             using (var hintSubFont = new Font("Segoe UI", 8.5f, FontStyle.Regular))
             using (var tBrush = new SolidBrush(TextMain))
@@ -343,14 +386,10 @@ namespace NGuard
                 g.DrawString("Подсказка: обычно это C:\\Users\\ВашНик\\AppData\\Roaming\\.minecraft — или нажмите на найденную папку ниже:", hintSubFont, sBrush, 32, 102);
             }
 
-            // Рамка вокруг поля ввода пути
             var inputBoxRect = new Rectangle(32, 128, Width - 208, 38);
             DrawRoundedBox(g, inputBoxRect, 8, Color.FromArgb(14, 20, 28), CardBorder, 1.2f);
-
-            // Кнопка «Обзор...»
             DrawAnimatedButton(g, rectBrowse, "Обзор папки...", hoverBrowse, CardBg, NeonCyan, true);
 
-            // Быстрые чип-кнопки найденных папок (.minecraft, TLauncher, NLauncher и др.)
             using (var chipFont = new Font("Segoe UI", 8.5f, FontStyle.Bold))
             {
                 for (int i = 0; i < quickChips.Count; i++)
@@ -366,7 +405,6 @@ namespace NGuard
                 }
             }
 
-            // Главные кнопки: «ЗАПУСТИТЬ ПРОВЕРКУ» и «Скопировать отчёт»
             string scanLabel = isScanning ? "СКАНИРОВАНИЕ..." : "ЗАПУСТИТЬ ПРОВЕРКУ";
             DrawAnimatedButton(g, rectScan, scanLabel, hoverScan,
                 isScanning ? Color.FromArgb(25, 45, 55) : NeonTeal, Color.White, !isScanning);
@@ -374,7 +412,6 @@ namespace NGuard
             DrawAnimatedButton(g, rectCopy, "Скопировать отчёт для модератора", hoverCopy,
                 CardBg, lastReport != null ? NeonCyan : TextMuted, lastReport != null && !isScanning);
 
-            // Прогресс-бар с переливающимся градиентом и статусом
             var progRect = new Rectangle(32, 276, Width - 64, 12);
             DrawRoundedBox(g, progRect, 6, CardBg, CardBorder, 1f);
             if (smoothScanPercent > 0.5f)
@@ -391,7 +428,6 @@ namespace NGuard
                 g.DrawString($"{currentStatus}  ({(int)Math.Round(smoothScanPercent)}%)", stFont, stBrush, 32, 294);
             }
 
-            // Плашка вердикта
             var verdictRect = new Rectangle(32, 320, Width - 64, 46);
             Color vBg = CardBg;
             Color vBorder = CardBorder;
@@ -403,7 +439,7 @@ namespace NGuard
                 int glow = (int)(140 + Math.Sin(pulsePhase * 2f) * 80);
                 vBorder = Color.FromArgb(glow, NeonCyan);
                 vTextCol = NeonCyan;
-                vText = "ИДЁТ ГЛУБОКИЙ АНАЛИЗ МОДОВ, JAR-АРХИВОВ И ЛОГОВ MINECRAFT...";
+                vText = "ИДЁТ ГЛУБОКИЙ АНАЛИЗ ПК, МОДОВ, PREFETCH И ЛОГОВ MINECRAFT...";
             }
             else if (lastReport != null)
             {
@@ -425,7 +461,7 @@ namespace NGuard
                         vBg = Color.FromArgb(16, 54, 40);
                         vBorder = Color.FromArgb(65, 230, 145);
                         vTextCol = Color.FromArgb(110, 250, 175);
-                        vText = $"ВЕРДИКТ: ЧИСТО (ФАЙЛОВ: {lastReport.ScannedFilesCount})  •  ID: {lastReport.CheckId}";
+                        vText = $"ВЕРДИКТ: ЧИСТО (ПРОВЕРЕНО ОБЪЕКТОВ: {lastReport.ScannedFilesCount})  •  ID: {lastReport.CheckId}";
                         break;
                 }
             }
@@ -440,17 +476,7 @@ namespace NGuard
                     verdictRect.Y + (verdictRect.Height - sz.Height) / 2f);
             }
 
-            // Область результатов проверки
             DrawFindingsList(g);
-
-            // Нижний футер с авторским правом N-Core production эксклюзивно для Mir-Time
-            using (var fFont = new Font("Segoe UI", 8.2f, FontStyle.Regular))
-            using (var fBrush = new SolidBrush(TextMuted))
-            {
-                string footer = "Предназначено только для проекта Mir-Time  |  © N-Core production. Использование на других проектах без участия N-Core запрещено.";
-                var fSize = g.MeasureString(footer, fFont);
-                g.DrawString(footer, fFont, fBrush, (Width - fSize.Width) / 2f, Height - 32);
-            }
         }
 
         private void DrawFindingsList(Graphics g)
@@ -464,7 +490,7 @@ namespace NGuard
             if (lastReport == null && !isScanning)
             {
                 using var b = new SolidBrush(TextMuted);
-                g.DrawString("Здесь появится детальный отчёт по найденным модам, ресурспакам и логам.", subFont, b,
+                g.DrawString("Здесь появится детальный отчёт по найденным модам, лоадерам, Prefetch-следам и логам.", subFont, b,
                     rectFindingsBox.X + 18, rectFindingsBox.Y + 18);
                 g.ResetClip();
                 return;
@@ -474,9 +500,9 @@ namespace NGuard
             {
                 using var okBrush = new SolidBrush(Color.FromArgb(100, 245, 165));
                 using var pathBrush = new SolidBrush(TextMuted);
-                g.DrawString("✔ Нарушений не выявлено. Папка Minecraft соответствует правилам сервера Mir-Time.", rowFont, okBrush,
+                g.DrawString("✔ Нарушений не выявлено. ПК и папка Minecraft соответствуют правилам сервера Mir-Time.", rowFont, okBrush,
                     rectFindingsBox.X + 18, rectFindingsBox.Y + 20);
-                g.DrawString($"Проверено файлов: {lastReport.ScannedFilesCount}  •  Время: {lastReport.DurationSeconds:F1} сек.  •  Путь: {lastReport.TargetFolder}",
+                g.DrawString($"Проверено объектов: {lastReport.ScannedFilesCount}  •  Время: {lastReport.DurationSeconds:F1} сек.  •  Папка: {lastReport.TargetFolder}",
                     subFont, pathBrush, rectFindingsBox.X + 18, rectFindingsBox.Y + 44);
                 g.ResetClip();
                 return;
@@ -582,13 +608,28 @@ namespace NGuard
                 WindowState = FormWindowState.Minimized;
                 return;
             }
+            if (bootProgress >= 0.72f)
+            {
+                if (rectTabCheck.Contains(e.Location))
+                {
+                    activeTab = 0;
+                    txtFolder.Visible = true;
+                    return;
+                }
+                if (rectTabPolicy.Contains(e.Location))
+                {
+                    activeTab = 1;
+                    txtFolder.Visible = false;
+                    return;
+                }
+            }
             if (rectHeader.Contains(e.Location))
             {
                 ReleaseCapture();
                 SendMessage(Handle, WM_NCLBUTTONDOWN, HT_CAPTION, 0);
                 return;
             }
-            if (bootProgress < 0.75f || isScanning) return;
+            if (bootProgress < 0.75f || isScanning || activeTab != 0) return;
 
             if (rectBrowse.Contains(e.Location))
             {
@@ -630,7 +671,7 @@ namespace NGuard
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (lastReport == null || lastReport.Findings.Count == 0) return;
+            if (activeTab != 0 || lastReport == null || lastReport.Findings.Count == 0) return;
             int maxScroll = Math.Max(0, lastReport.Findings.Count * 46 - rectFindingsBox.Height + 20);
             scrollOffset = Math.Clamp(scrollOffset - Math.Sign(e.Delta) * 32, 0, maxScroll);
         }
@@ -661,7 +702,7 @@ namespace NGuard
 
             lastReport = await scanner.ScanAsync(folder, progress);
             targetScanPercent = 100f;
-            currentStatus = $"Проверка завершена за {lastReport.DurationSeconds:F1} сек. (проверено файлов: {lastReport.ScannedFilesCount})";
+            currentStatus = $"Проверка завершена за {lastReport.DurationSeconds:F1} сек. (проверено объектов: {lastReport.ScannedFilesCount})";
             isScanning = false;
         }
     }
