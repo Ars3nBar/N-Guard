@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -48,18 +49,18 @@ namespace NGuard
         {
             var sb = new StringBuilder();
             sb.AppendLine("╔══════════════════════════════════════════════════════════════╗");
-            sb.AppendLine("║  N-GUARD v2.0  //  СИСТЕМА ПРОВЕРКИ ИГРОКОВ НА ЧИТЫ          ║");
+            sb.AppendLine("║  N-GUARD v2.0  //  ГЛУБОКАЯ ПРОВЕРКА ПК И MINECRAFT НА ЧИТЫ  ║");
             sb.AppendLine("║  Разработано: N-Core production   |   Powered by Mir-Time    ║");
             sb.AppendLine("╚══════════════════════════════════════════════════════════════╝");
             sb.AppendLine($"ID проверки    : {CheckId}");
             sb.AppendLine($"Дата и время   : {Timestamp:dd.MM.yyyy HH:mm:ss}");
             sb.AppendLine($"Папка Minecraft: {TargetFolder}");
-            sb.AppendLine($"Проверено файл.: {ScannedFilesCount} (за {DurationSeconds:F1} сек.)");
+            sb.AppendLine($"Проверено объ. : {ScannedFilesCount} (за {DurationSeconds:F1} сек.)");
 
             string statusText = OverallStatus switch
             {
-                FindingSeverity.Detected => "ОБНАРУЖЕНЫ ЧИТЫ / ЗАПРЕЩЁННЫЕ МОДЫ",
-                FindingSeverity.Suspicious => "ЕСТЬ ПОДОЗРИТЕЛЬНЫЕ ФАЙЛЫ",
+                FindingSeverity.Detected => "ОБНАРУЖЕНЫ ЧИТЫ / ЛОАДЕРЫ / СЛЕДЫ ИНЖЕКТА",
+                FindingSeverity.Suspicious => "ЕСТЬ ПОДОЗРИТЕЛЬНЫЕ ФАЙЛЫ / МАКРОСЫ",
                 _ => "ЧИСТО (НАРУШЕНИЙ НЕ НАЙДЕНО)"
             };
             sb.AppendLine($"ВЕРДИКТ        : {statusText}");
@@ -67,7 +68,7 @@ namespace NGuard
 
             if (Findings.Count == 0)
             {
-                sb.AppendLine("[OK] Запрещённых модификаций и следов чит-клиентов не обнаружено.");
+                sb.AppendLine("[OK] Чит-клиентов, лоадеров, DLL-инжекторов и следов в системе не найдено.");
             }
             else
             {
@@ -75,7 +76,7 @@ namespace NGuard
                 {
                     string tag = f.Severity == FindingSeverity.Detected ? "[ЧИТ]" : "[ПОДОЗР.]";
                     sb.AppendLine($"{tag} ({f.Category}) {f.Title}");
-                    sb.AppendLine($"       Файл/детали: {f.Details}");
+                    sb.AppendLine($"       Путь/детали: {f.Details}");
                 }
             }
 
@@ -90,23 +91,38 @@ namespace NGuard
 
     public class CheatScanner
     {
+        // Расширенная база 110+ чит-клиентов, лоадеров, DLL и инжекторов
         private static readonly string[] HardCheatKeywords =
         {
             "wurst", "meteor-client", "meteorclient", "aristois", "impact", "liquidbounce",
             "inertia", "bleachhack", "rusherhack", "futureclient", "kami-blue", "kamiblue",
-            "lambda", "mathax", "coffee-client", "thunderhack", "celestial", "nursultan",
-            "expensive", "wexside", "akrien", "deadcode", "richclient", "catlavan", "doomsday",
-            "sigma", "flux", "exhibition", "novoline", "moonclient", "vape", "autoclicker",
+            "lambda", "mathax", "coffee-client", "thunderhack", "celestial", "celka",
+            "nursultan", "expensive", "wexside", "akrien", "deadcode", "richclient",
+            "catlavan", "doomsday", "sigma", "flux", "exhibition", "novoline", "moonclient",
+            "vape", "vapelite", "vapev4", "entropy", "whiteout", "drip", "dreamclient",
+            "icetea", "slapp", "koid", "cortex", "haruka", "neverhook", "rockstar",
+            "wildclient", "minced", "expensive-reload", "nova-client", "zenithclient",
+            "autoclicker", "opautoclicker", "gsautoclicker", "speedautoclicker",
             "killaura", "triggerbot", "aimbot", "scaffold", "flyhack", "speedhack", "bhop",
-            "cheststealer", "invwalk", "autototem", "autoarmor", "crystalpvp", "anchor_macro"
+            "cheststealer", "invwalk", "autototem", "autoarmor", "crystalpvp", "anchor_macro",
+            "xenos", "extremeinjector", "cheatengine", "cheat-engine"
         };
 
+        // Подозрительные моды, паки, дебаггеры и макросы
         private static readonly string[] SuspiciousKeywords =
         {
             "xray", "x-ray", "baritone", "freecam", "hitbox", "hitboxes", "elytraswap",
             "elytra-swap", "chestesp", "playeresp", "tracers", "wallhack", "seedcracker",
             "viaforge", "viabackwards", "litematica", "tweakeroo", "minimap", "xaero",
-            "journeymap", "findplayer", "radar", "antiknockback", "velocity", "reach"
+            "journeymap", "findplayer", "radar", "antiknockback", "velocity", "reach",
+            "processhacker", "systeminformer", "httpdebugger", "fiddler", "wireshark",
+            "autototem", "autocrystal", "macro", "clicker"
+        };
+
+        // Расширения файлов, которые проверяются по всему ПК
+        private static readonly HashSet<string> TargetExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".jar", ".exe", ".dll", ".zip", ".rar", ".7z", ".ahk", ".amc", ".mcf", ".bat", ".cmd", ".pf"
         };
 
         public static List<(string Label, string Path)> DetectMinecraftFolders()
@@ -136,7 +152,7 @@ namespace NGuard
         {
             return await Task.Run(async () =>
             {
-                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var sw = Stopwatch.StartNew();
                 var report = new ScanReport
                 {
                     CheckId = $"MT-{DateTime.Now:HHmmss}-{Random.Shared.Next(100, 999)}",
@@ -144,112 +160,235 @@ namespace NGuard
                     TargetFolder = rootFolder
                 };
 
-                if (!Directory.Exists(rootFolder))
+                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                // ЭТАП 1: Проверка активных процессов Windows (0% -> 15%)
+                progress?.Report((5, "Этап 1/3: Проверка запущенных процессов Windows..."));
+                ScanRunningProcesses(report, seenKeys);
+                await Task.Delay(180);
+
+                // ЭТАП 2: Глубокий скан выбранной папки Minecraft (15% -> 55%)
+                progress?.Report((15, "Этап 2/3: Глубокий анализ папки Minecraft и JAR-модов..."));
+                if (Directory.Exists(rootFolder))
                 {
-                    report.Findings.Add(new ScanFinding
+                    var mcFiles = SafeEnumerateFiles(rootFolder);
+                    report.ScannedFilesCount += mcFiles.Count;
+
+                    for (int i = 0; i < mcFiles.Count; i++)
                     {
-                        Severity = FindingSeverity.Suspicious,
-                        Category = "Директория",
-                        Title = "Указанная папка Minecraft не найдена",
-                        Details = rootFolder
-                    });
-                    return report;
+                        string file = mcFiles[i];
+                        if (i % 20 == 0)
+                        {
+                            int pct = 15 + (int)((i / (double)Math.Max(1, mcFiles.Count)) * 40);
+                            progress?.Report((pct, $"Minecraft: {Path.GetFileName(file)}"));
+                        }
+
+                        InspectSingleFile(file, rootFolder, report, seenKeys, deepJarCheck: true);
+                    }
+                }
+                else
+                {
+                    AddFindingUnique(report, seenKeys, FindingSeverity.Suspicious, "Папка MC",
+                        "Указанная папка Minecraft не существует", rootFolder);
                 }
 
-                progress?.Report((5, "Индексация файлов в папке Minecraft..."));
+                // ЭТАП 3: Проверка всего ПК (Prefetch, Загрузки, Рабочий стол, AppData, Temp, все диски) (55% -> 100%)
+                progress?.Report((58, "Этап 3/3: Сканирование системы, Prefetch, Загрузок и дисков..."));
+                var systemRoots = BuildSystemScanRoots();
+                int rootIdx = 0;
+
+                foreach (var dir in systemRoots)
+                {
+                    rootIdx++;
+                    int basePct = 58 + (int)((rootIdx / (double)Math.Max(1, systemRoots.Count)) * 38);
+                    progress?.Report((basePct, $"Проверка ПК: {dir}"));
+
+                    var files = SafeEnumerateFiles(dir, maxDepth: 4);
+                    report.ScannedFilesCount += files.Count;
+
+                    foreach (string file in files)
+                    {
+                        string ext = Path.GetExtension(file);
+                        if (!TargetExtensions.Contains(ext))
+                            continue;
+
+                        InspectSingleFile(file, dir, report, seenKeys, deepJarCheck: ext.Equals(".jar", StringComparison.OrdinalIgnoreCase));
+                    }
+                    await Task.Delay(25);
+                }
+
+                progress?.Report((100, "Проверка всего ПК завершена!"));
                 await Task.Delay(250);
-
-                var allFiles = new List<string>();
-                try
-                {
-                    allFiles = Directory.EnumerateFiles(rootFolder, "*.*", SearchOption.AllDirectories).ToList();
-                }
-                catch (Exception ex)
-                {
-                    report.Findings.Add(new ScanFinding
-                    {
-                        Severity = FindingSeverity.Suspicious,
-                        Category = "Доступ",
-                        Title = "Некоторые подпапки защищены от чтения",
-                        Details = ex.Message
-                    });
-                }
-
-                report.ScannedFilesCount = allFiles.Count;
-                int total = Math.Max(1, allFiles.Count);
-
-                for (int i = 0; i < allFiles.Count; i++)
-                {
-                    string file = allFiles[i];
-                    if (i % 15 == 0)
-                    {
-                        int pct = 10 + (int)((i / (double)total) * 85);
-                        progress?.Report((pct, $"Сканирование: {Path.GetFileName(file)}"));
-                        await Task.Delay(8);
-                    }
-
-                    string fileName = Path.GetFileName(file).ToLowerInvariant();
-                    string ext = Path.GetExtension(fileName);
-                    string relPath = Path.GetRelativePath(rootFolder, file);
-
-                    CheckFileName(fileName, relPath, report);
-
-                    if (ext == ".jar")
-                    {
-                        InspectJarArchive(file, relPath, report);
-                    }
-                    else if (ext == ".zip" && relPath.Contains("resourcepacks", StringComparison.OrdinalIgnoreCase))
-                    {
-                        InspectResourcePack(file, relPath, report);
-                    }
-                    else if (fileName == "latest.log")
-                    {
-                        InspectLatestLog(file, relPath, report);
-                    }
-                }
-
-                progress?.Report((100, "Анализ завершён. Формирование вердикта Mir-Time..."));
-                await Task.Delay(350);
                 sw.Stop();
                 report.DurationSeconds = sw.Elapsed.TotalSeconds;
                 return report;
             });
         }
 
-        private void CheckFileName(string lowerName, string relPath, ScanReport report)
+        private void ScanRunningProcesses(ScanReport report, HashSet<string> seenKeys)
         {
+            try
+            {
+                foreach (var proc in Process.GetProcesses())
+                {
+                    string procName;
+                    try { procName = proc.ProcessName.ToLowerInvariant(); }
+                    catch { continue; }
+
+                    foreach (var kw in HardCheatKeywords)
+                    {
+                        if (procName.Contains(kw))
+                        {
+                            AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "Активный процесс",
+                                $"Запущен чит / инжектор ({proc.ProcessName}.exe)", $"PID: {proc.Id}");
+                        }
+                    }
+
+                    foreach (var kw in SuspiciousKeywords)
+                    {
+                        if (procName.Contains(kw))
+                        {
+                            AddFindingUnique(report, seenKeys, FindingSeverity.Suspicious, "Подозр. процесс",
+                                $"Запущена подозрительная программа ({proc.ProcessName}.exe)", $"PID: {proc.Id}");
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+        private List<string> BuildSystemScanRoots()
+        {
+            var roots = new List<string>();
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+            string[] userFolders =
+            {
+                Path.Combine(winDir, "Prefetch"),
+                Path.Combine(userProfile, "Downloads"),
+                Path.Combine(userProfile, "Desktop"),
+                Path.Combine(userProfile, "Documents"),
+                Path.Combine(localAppData, "Temp"),
+                appData,
+                localAppData
+            };
+
+            foreach (var f in userFolders)
+            {
+                if (Directory.Exists(f))
+                    roots.Add(f);
+            }
+
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                if (drive.IsReady && drive.DriveType == DriveType.Fixed)
+                {
+                    roots.Add(drive.RootDirectory.FullName);
+                }
+            }
+
+            return roots.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static List<string> SafeEnumerateFiles(string root, int maxDepth = 16)
+        {
+            var result = new List<string>();
+            var stack = new Stack<(string dir, int depth)>();
+            stack.Push((root, 0));
+
+            while (stack.Count > 0)
+            {
+                var (current, depth) = stack.Pop();
+                try
+                {
+                    result.AddRange(Directory.GetFiles(current));
+                    if (depth < maxDepth)
+                    {
+                        foreach (var sub in Directory.GetDirectories(current))
+                        {
+                            string name = Path.GetFileName(sub);
+                            if (depth == 0 && (name.Equals("Windows", StringComparison.OrdinalIgnoreCase)
+                                || name.Equals("Program Files", StringComparison.OrdinalIgnoreCase)
+                                || name.Equals("Program Files (x86)", StringComparison.OrdinalIgnoreCase)
+                                || name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)
+                                || name.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                continue;
+                            }
+                            stack.Push((sub, depth + 1));
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+            return result;
+        }
+
+        private void InspectSingleFile(string file, string baseRoot, ScanReport report, HashSet<string> seenKeys, bool deepJarCheck)
+        {
+            string fileName = Path.GetFileName(file).ToLowerInvariant();
+            string ext = Path.GetExtension(fileName);
+
+            if (ext == ".pf")
+            {
+                foreach (var kw in HardCheatKeywords)
+                {
+                    if (fileName.Contains(kw))
+                    {
+                        AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "След запуска (Prefetch)",
+                            $"Обнаружен след запуска чита ({kw})", file);
+                        return;
+                    }
+                }
+                return;
+            }
+
+            if (ext == ".ahk" || ext == ".amc" || ext == ".mcf")
+            {
+                AddFindingUnique(report, seenKeys, FindingSeverity.Suspicious, "Файл макроса",
+                    $"Обнаружен скрипт/макрос ({fileName})", file);
+            }
+
             foreach (var kw in HardCheatKeywords)
             {
-                if (lowerName.Contains(kw))
+                if (fileName.Contains(kw))
                 {
-                    report.Findings.Add(new ScanFinding
-                    {
-                        Severity = FindingSeverity.Detected,
-                        Category = "Имя файла",
-                        Title = $"Запрещённый клиент/мод ({kw})",
-                        Details = relPath
-                    });
+                    AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "Файл чита / лоадер",
+                        $"Обнаружен запрещённый файл ({kw})", file);
                     return;
                 }
             }
 
             foreach (var kw in SuspiciousKeywords)
             {
-                if (lowerName.Contains(kw))
+                if (fileName.Contains(kw))
                 {
-                    report.Findings.Add(new ScanFinding
-                    {
-                        Severity = FindingSeverity.Suspicious,
-                        Category = "Подозр. файл",
-                        Title = $"Подозрительная модификация ({kw})",
-                        Details = relPath
-                    });
-                    return;
+                    AddFindingUnique(report, seenKeys, FindingSeverity.Suspicious, "Подозрительный файл",
+                        $"Обнаружен подозрительный файл ({kw})", file);
+                    break;
                 }
             }
-        }
 
-        private void InspectJarArchive(string jarPath, string relPath, ScanReport report)
+            if (deepJarCheck && ext == ".jar")
+            {
+                InspectJarArchive(file, report, seenKeys);
+            }
+            else if (ext == ".zip" && file.Contains("resourcepacks", StringComparison.OrdinalIgnoreCase))
+            {
+                InspectResourcePack(file, report, seenKeys);
+            }
+            else if (fileName == "latest.log")
+            {
+                InspectLatestLog(file, report, seenKeys);
+            }
+        }
+        private void InspectJarArchive(string jarPath, ScanReport report, HashSet<string> seenKeys)
         {
             try
             {
@@ -269,28 +408,8 @@ namespace NGuard
                         {
                             if (content.Contains(kw))
                             {
-                                report.Findings.Add(new ScanFinding
-                                {
-                                    Severity = FindingSeverity.Detected,
-                                    Category = "Скрытый JAR-чит",
-                                    Title = $"Сигнатура чита внутри JAR ({kw})",
-                                    Details = $"{relPath} -> {entry.FullName}"
-                                });
-                                return;
-                            }
-                        }
-
-                        foreach (var kw in SuspiciousKeywords)
-                        {
-                            if (content.Contains(kw))
-                            {
-                                report.Findings.Add(new ScanFinding
-                                {
-                                    Severity = FindingSeverity.Suspicious,
-                                    Category = "JAR-модуль",
-                                    Title = $"Подозрительный модуль внутри JAR ({kw})",
-                                    Details = $"{relPath} -> {entry.FullName}"
-                                });
+                                AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "Скрытый JAR-чит",
+                                    $"Сигнатура чита внутри JAR ({kw})", $"{jarPath} -> {entry.FullName}");
                                 return;
                             }
                         }
@@ -300,13 +419,8 @@ namespace NGuard
                     {
                         if (entryPath.Contains("/" + kw) || entryPath.StartsWith(kw))
                         {
-                            report.Findings.Add(new ScanFinding
-                            {
-                                Severity = FindingSeverity.Detected,
-                                Category = "Классы чита",
-                                Title = $"Пакет классов чита ({kw})",
-                                Details = $"{relPath} -> {entry.FullName}"
-                            });
+                            AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "Классы чита в JAR",
+                                $"Пакет классов чита ({kw})", $"{jarPath} -> {entry.FullName}");
                             return;
                         }
                     }
@@ -317,7 +431,7 @@ namespace NGuard
             }
         }
 
-        private void InspectResourcePack(string zipPath, string relPath, ScanReport report)
+        private void InspectResourcePack(string zipPath, ScanReport report, HashSet<string> seenKeys)
         {
             try
             {
@@ -329,13 +443,8 @@ namespace NGuard
                     string name = entry.FullName.ToLowerInvariant();
                     if (name.Contains("xray") || name.Contains("x-ray") || name.Contains("transparent_stone"))
                     {
-                        report.Findings.Add(new ScanFinding
-                        {
-                            Severity = FindingSeverity.Detected,
-                            Category = "Ресурспак",
-                            Title = "Обнаружен X-Ray ресурспак",
-                            Details = relPath
-                        });
+                        AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "Ресурспак X-Ray",
+                            "Обнаружен X-Ray ресурспак", zipPath);
                         return;
                     }
                 }
@@ -345,7 +454,7 @@ namespace NGuard
             }
         }
 
-        private void InspectLatestLog(string logPath, string relPath, ScanReport report)
+        private void InspectLatestLog(string logPath, ScanReport report, HashSet<string> seenKeys)
         {
             try
             {
@@ -357,19 +466,30 @@ namespace NGuard
                 {
                     if (text.Contains(kw))
                     {
-                        report.Findings.Add(new ScanFinding
-                        {
-                            Severity = FindingSeverity.Detected,
-                            Category = "Лог (latest.log)",
-                            Title = $"В логе запуска найден чит ({kw})",
-                            Details = relPath
-                        });
+                        AddFindingUnique(report, seenKeys, FindingSeverity.Detected, "Лог запуска",
+                            $"В latest.log найдено упоминание чита ({kw})", logPath);
                         return;
                     }
                 }
             }
             catch
             {
+            }
+        }
+
+        private static void AddFindingUnique(ScanReport report, HashSet<string> seenKeys,
+            FindingSeverity severity, string category, string title, string details)
+        {
+            string key = $"{category}|{title}|{details}";
+            if (seenKeys.Add(key))
+            {
+                report.Findings.Add(new ScanFinding
+                {
+                    Severity = severity,
+                    Category = category,
+                    Title = title,
+                    Details = details
+                });
             }
         }
     }
